@@ -182,6 +182,7 @@ export const INITIAL_STOCK_INVENTORY = [
     badge: 'New Arrival',
     specs: { Volume: '250ml', Origin: 'UK Imported', Type: 'Intense Repair' },
     isDefect: false,
+    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     rating: 4.9,
     reviewsCount: 8,
     createdAt: new Date().toISOString()
@@ -205,6 +206,7 @@ export const INITIAL_STOCK_INVENTORY = [
     badge: 'Best Seller',
     specs: { Connectivity: 'Bluetooth 5.3', Warranty: '1 Year Apple Official', Chip: 'Apple H2' },
     isDefect: false,
+    videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     rating: 5.0,
     reviewsCount: 15,
     createdAt: new Date().toISOString()

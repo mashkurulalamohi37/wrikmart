@@ -57,6 +57,12 @@ export const AdminPreOrderSettings = () => {
     showToast, 
     preOrderFormSettings, 
     setPreOrderFormSettings,
+    sourcingCountries = [],
+    addSourcingCountry,
+    updateSourcingCountry,
+    toggleSourcingCountry,
+    deleteSourcingCountry,
+    resetSourcingCountries,
     sourcingStores = [],
     addSourcingStore,
     updateSourcingStore,
@@ -65,8 +71,90 @@ export const AdminPreOrderSettings = () => {
     resetSourcingStores
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState('stores'); // 'stores' | 'form_settings'
+  const [activeTab, setActiveTab] = useState('countries'); // 'countries' | 'stores' | 'form_settings'
   const [copied, setCopied] = useState(false);
+
+  // Country Add / Edit Modal State
+  const [showCountryModal, setShowCountryModal] = useState(false);
+  const [editingCountry, setEditingCountry] = useState(null);
+  const [countryForm, setCountryForm] = useState({
+    name: '',
+    displayName: '',
+    flag: '🌐',
+    hubLabel: '',
+    stores: '',
+    deliveryTime: '5–9 Days',
+    currencyCode: 'USD',
+    currencySymbol: '$',
+    rateToBDT: '120',
+    domains: '',
+    enabled: true
+  });
+
+  const COUNTRY_PRESETS = [
+    { name: 'Japan', displayName: 'Japan', flag: '🇯🇵', hubLabel: 'Tokyo Logistics Hub', stores: 'Amazon JP, Rakuten, Uniqlo, Mercari', deliveryTime: '5–9 Days', currencyCode: 'JPY', currencySymbol: '¥', rateToBDT: '0.82', domains: '.jp, amazon.co.jp, rakuten.co.jp' },
+    { name: 'USA', displayName: 'USA', flag: '🇺🇸', hubLabel: 'New York & Delaware Hubs', stores: 'Amazon US, Apple US, Nike US, eBay', deliveryTime: '7–12 Days', currencyCode: 'USD', currencySymbol: '$', rateToBDT: '122', domains: 'amazon.com, ebay.com, bestbuy.com' },
+    { name: 'UK', displayName: 'United Kingdom', flag: '🇬🇧', hubLabel: 'London Gateway Hub', stores: 'Amazon UK, ASOS, Selfridges, Harrods', deliveryTime: '6–10 Days', currencyCode: 'GBP', currencySymbol: '£', rateToBDT: '155', domains: '.co.uk, asos.com' },
+    { name: 'China', displayName: 'China', flag: '🇨🇳', hubLabel: 'Guangzhou & Shenzhen Hubs', stores: 'Taobao, 1688, AliExpress, JD.com', deliveryTime: '5–9 Days', currencyCode: 'CNY', currencySymbol: '¥', rateToBDT: '17', domains: 'taobao.com, 1688.com, aliexpress.com' },
+    { name: 'Malaysia', displayName: 'Malaysia', flag: '🇲🇾', hubLabel: 'Kuala Lumpur Hub', stores: 'Shopee MY, Lazada MY, Zalora', deliveryTime: '4–7 Days', currencyCode: 'MYR', currencySymbol: 'RM', rateToBDT: '27.5', domains: '.com.my, shopee.com.my' },
+  ];
+
+  const handleOpenAddCountry = () => {
+    setEditingCountry(null);
+    setCountryForm({
+      name: '',
+      displayName: '',
+      flag: '🌐',
+      hubLabel: '',
+      stores: '',
+      deliveryTime: '5–9 Days',
+      currencyCode: 'USD',
+      currencySymbol: '$',
+      rateToBDT: '120',
+      domains: '',
+      enabled: true
+    });
+    setShowCountryModal(true);
+  };
+
+  const handleOpenEditCountry = (c) => {
+    setEditingCountry(c);
+    setCountryForm({
+      name: c.name || '',
+      displayName: c.displayName || c.name || '',
+      flag: c.flag || '🌐',
+      hubLabel: c.hubLabel || '',
+      stores: c.stores || '',
+      deliveryTime: c.deliveryTime || '5–9 Days',
+      currencyCode: c.currencyCode || 'USD',
+      currencySymbol: c.currencySymbol || '$',
+      rateToBDT: String(c.rateToBDT ?? 120),
+      domains: Array.isArray(c.domains) ? c.domains.join(', ') : (c.domains || ''),
+      enabled: c.enabled !== false
+    });
+    setShowCountryModal(true);
+  };
+
+  const handleSubmitCountry = (e) => {
+    e.preventDefault();
+    if (!countryForm.name.trim()) {
+      showToast('Please enter a country name', 'warning');
+      return;
+    }
+    if (editingCountry) {
+      updateSourcingCountry(editingCountry.id, {
+        ...countryForm,
+        rateToBDT: Number(countryForm.rateToBDT) || 120
+      });
+    } else {
+      addSourcingCountry({
+        ...countryForm,
+        rateToBDT: Number(countryForm.rateToBDT) || 120
+      });
+    }
+    setShowCountryModal(false);
+    setEditingCountry(null);
+  };
 
   // Search & Filter for Sourcing Stores
   const [storeSearch, setStoreSearch] = useState('');
@@ -249,6 +337,17 @@ export const AdminPreOrderSettings = () => {
             <span>Supported Global Stores ({sourcingStores.length})</span>
           </button>
           <button
+            onClick={() => setActiveTab('countries')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+              activeTab === 'countries'
+                ? 'bg-white text-navy-900 shadow-xs'
+                : 'text-slate-600 hover:text-navy-900'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 text-brand-500" />
+            <span>Sourcing Countries ({sourcingCountries.filter(c => c.enabled).length}/{sourcingCountries.length})</span>
+          </button>
+          <button
             onClick={() => setActiveTab('form_settings')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
               activeTab === 'form_settings'
@@ -261,6 +360,124 @@ export const AdminPreOrderSettings = () => {
           </button>
         </div>
       </div>
+
+      {/* ======================================================== */}
+      {/* TAB 0: DYNAMIC SOURCING COUNTRIES (HOME HERO & PRE-ORDER) */}
+      {/* ======================================================== */}
+      {activeTab === 'countries' && (
+        <div className="space-y-5 animate-fade-in">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-soft flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="font-extrabold text-base text-navy-900 flex items-center gap-2">
+                <Globe className="w-4 h-4 text-brand-500" />
+                <span>Global Sourcing Countries Control</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Turn countries on/off or add new countries (e.g. Japan, USA, UK). Changes sync live to the Customer Home Page and Pre-Order Wizard.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={resetSourcingCountries}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Defaults</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAddCountry}
+                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add New Country</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {sourcingCountries.map((c) => (
+              <div
+                key={c.id}
+                className={`bg-white p-5 rounded-2xl border shadow-soft transition-all flex flex-col justify-between gap-4 ${
+                  c.enabled ? 'border-slate-200/80' : 'border-slate-200/60 opacity-65 bg-slate-50/70'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <CountryFlag country={c.name} fallbackFlag={c.flag} className="w-7 h-5 rounded-sm" />
+                      <div>
+                        <h4 className="font-extrabold text-sm text-navy-900">{c.displayName || c.name}</h4>
+                        <span className="text-[11px] font-semibold text-brand-600">{c.hubLabel}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
+                        c.enabled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}
+                    >
+                      {c.enabled ? 'Active' : 'Disabled'}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-500 leading-relaxed">{c.stores}</p>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">
+                      {c.currencyCode} ({c.currencySymbol}) • 1 {c.currencyCode} = ৳{c.rateToBDT}
+                    </span>
+                    <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 font-bold">
+                      ⏱ {c.deliveryTime}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleSourcingCountry(c.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      c.enabled
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200'
+                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
+                    }`}
+                  >
+                    {c.enabled ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{c.enabled ? 'Turn Off' : 'Turn On'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditCountry(c)}
+                      className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+                      title="Edit Country"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Remove "${c.displayName || c.name}" from sourcing countries?`)) {
+                          deleteSourcingCountry(c.id);
+                        }
+                      }}
+                      className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors cursor-pointer"
+                      title="Delete Country"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ======================================================== */}
       {/* TAB 1: SUPPORTED GLOBAL SOURCING STORES (HOME PAGE) */}
@@ -522,23 +739,29 @@ export const AdminPreOrderSettings = () => {
 
           {/* Enabled Sourcing Countries */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-soft space-y-4">
-            <h3 className="font-bold text-xs uppercase tracking-wider text-slate-500">Enabled Sourcing Countries in Pre-Order Wizard</h3>
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              {[
-                { id: 'india', name: 'India', key: 'india' },
-                { id: 'dubai', name: 'Dubai', key: 'dubai' },
-                { id: 'thailand', name: 'Thailand', key: 'thailand' }
-              ].map(c => (
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-bold text-xs uppercase tracking-wider text-slate-500">Enabled Sourcing Countries (Home & Pre-Order)</h3>
+              <button
+                type="button"
+                onClick={handleOpenAddCountry}
+                className="px-3 py-1.5 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Country</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              {sourcingCountries.map(c => (
                 <label key={c.id} className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors">
                   <input
                     type="checkbox"
-                    checked={countries[c.key]}
-                    onChange={(e) => setCountries({ ...countries, [c.key]: e.target.checked })}
+                    checked={c.enabled !== false}
+                    onChange={() => toggleSourcingCountry(c.id)}
                     className="rounded text-brand-600 focus:ring-brand-500"
                   />
                   <span className="font-bold text-navy-900 inline-flex items-center gap-1.5">
-                    <CountryFlag country={c.name} className="w-4 h-3 rounded-xs" />
-                    <span>{c.name}</span>
+                    <CountryFlag country={c.name} fallbackFlag={c.flag} className="w-4 h-3 rounded-xs" />
+                    <span>{c.displayName || c.name}</span>
                   </span>
                 </label>
               ))}
@@ -637,6 +860,191 @@ export const AdminPreOrderSettings = () => {
             >
               Save All Pre-Order & Courier Settings
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL: ADD / EDIT SOURCING COUNTRY */}
+      {/* ======================================================== */}
+      {showCountryModal && (
+        <div className="fixed inset-0 z-[120] bg-navy-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden animate-scale-up my-auto">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
+                  <Globe className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-navy-900">
+                    {editingCountry ? `Edit ${editingCountry.displayName || editingCountry.name}` : 'Add New Sourcing Country'}
+                  </h3>
+                  <p className="text-xs text-slate-500">Appears on Home Page hero & Pre-Order country selector</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCountryModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCountry} className="p-5 space-y-4 text-xs">
+              {!editingCountry && (
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">Quick Presets</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COUNTRY_PRESETS.map(p => (
+                      <button
+                        key={p.name}
+                        type="button"
+                        onClick={() => setCountryForm(prev => ({ ...prev, ...p, enabled: true }))}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 hover:text-brand-700 text-slate-700 font-bold text-[11px] transition-colors cursor-pointer"
+                      >
+                        {p.flag} {p.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Country Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Japan"
+                    value={countryForm.name}
+                    onChange={(e) => setCountryForm({ ...countryForm, name: e.target.value, displayName: countryForm.displayName || e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Display Label</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Japan or Dubai (UAE)"
+                    value={countryForm.displayName}
+                    onChange={(e) => setCountryForm({ ...countryForm, displayName: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Hub / Warehouse Label</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Tokyo Logistics Hub"
+                    value={countryForm.hubLabel}
+                    onChange={(e) => setCountryForm({ ...countryForm, hubLabel: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Estimated Delivery Time</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 5–9 Days"
+                    value={countryForm.deliveryTime}
+                    onChange={(e) => setCountryForm({ ...countryForm, deliveryTime: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-bold text-navy-900 block mb-1">Popular Stores / Subtitle</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Amazon JP, Rakuten, Uniqlo, Mercari"
+                  value={countryForm.stores}
+                  onChange={(e) => setCountryForm({ ...countryForm, stores: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Currency Code *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="JPY"
+                    value={countryForm.currencyCode}
+                    onChange={(e) => setCountryForm({ ...countryForm, currencyCode: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Symbol *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="¥"
+                    value={countryForm.currencySymbol}
+                    onChange={(e) => setCountryForm({ ...countryForm, currencySymbol: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Rate to BDT (৳) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    placeholder="0.82"
+                    value={countryForm.rateToBDT}
+                    onChange={(e) => setCountryForm({ ...countryForm, rateToBDT: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">Flag Emoji (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="🇯🇵"
+                    value={countryForm.flag}
+                    onChange={(e) => setCountryForm({ ...countryForm, flag: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-navy-900 block mb-1">URL Auto-Detect Domains</label>
+                  <input
+                    type="text"
+                    placeholder=".jp, amazon.co.jp, rakuten"
+                    value={countryForm.domains}
+                    onChange={(e) => setCountryForm({ ...countryForm, domains: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowCountryModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold shadow-sm cursor-pointer"
+                >
+                  {editingCountry ? 'Save Changes' : 'Add Country'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

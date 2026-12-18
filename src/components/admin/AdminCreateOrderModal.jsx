@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { compressImage } from '../../utils/imageCompressor';
 import { 
   X, 
   Plus, 
@@ -297,18 +298,25 @@ export const AdminCreateOrderModal = ({ onClose, editingOrder = null }) => {
     });
   };
 
-  const handleItemImageUpload = (index, file) => {
+  const handleItemImageUpload = async (index, file) => {
     if (!file) return;
     if (file.size > 8 * 1024 * 1024) {
       showToast('Image file size must be less than 8MB', 'warning');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (uploadEvt) => {
-      handleItemChange(index, 'image', uploadEvt.target.result);
-      showToast(`Uploaded image for Item #${index + 1}!`, 'success');
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedDataUrl = await compressImage(file, 800, 800, 0.72);
+      handleItemChange(index, 'image', compressedDataUrl);
+      showToast(`Uploaded & optimized image for Item #${index + 1}!`, 'success');
+    } catch (err) {
+      console.warn('Image compression failed, falling back to raw upload:', err);
+      const reader = new FileReader();
+      reader.onload = (uploadEvt) => {
+        handleItemChange(index, 'image', uploadEvt.target.result);
+        showToast(`Uploaded image for Item #${index + 1}!`, 'success');
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleSubmit = (e) => {

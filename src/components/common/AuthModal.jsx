@@ -15,7 +15,8 @@ import {
   EyeOff,
   ShoppingBag,
   Globe2,
-  KeyRound
+  KeyRound,
+  AlertCircle
 } from 'lucide-react';
 import { CountryFlag } from './CountryFlag';
 
@@ -35,11 +36,13 @@ export const AuthModal = () => {
   const [mode, setMode] = useState(authModalMode); // 'login' | 'register' | 'forgot' | 'changePassword'
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [loginError, setLoginError] = useState(null); // { field?: 'identifier' | 'password', message: string }
 
   // Sync mode with props when modal opens or mode changes
   useEffect(() => {
     if (isAuthModalOpen) {
       setMode(authModalMode);
+      setLoginError(null);
     }
   }, [authModalMode, isAuthModalOpen]);
 
@@ -81,14 +84,29 @@ export const AuthModal = () => {
 
   const handleLoginSubmit = (e) => {
     e.preventDefault();
+    setLoginError(null);
     if (!loginForm.identifier.trim()) {
-      showToast('Please enter your email or phone number', 'warning');
+      const msg = 'Please enter your email or phone number.';
+      setLoginError({ field: 'identifier', message: msg });
+      showToast(msg, 'warning');
       return;
     }
-    login({
+    if (!loginForm.password) {
+      const msg = 'Please enter your password.';
+      setLoginError({ field: 'password', message: msg });
+      showToast(msg, 'warning');
+      return;
+    }
+    const res = login({
       email: loginForm.identifier,
       password: loginForm.password
     });
+    if (res && !res.success) {
+      setLoginError({
+        field: res.field || 'password',
+        message: res.message || 'Invalid credentials. Please check your email and password.'
+      });
+    }
   };
 
   const handleRegisterSubmit = (e) => {
@@ -229,6 +247,16 @@ export const AuthModal = () => {
         {/* 1. Login Form */}
         {mode === 'login' && (
           <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
+            {loginError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                <span>{loginError.message}</span>
+              </div>
+            )}
+
             <div>
               <label className="block font-bold text-slate-700 mb-1">Email or Mobile Number *</label>
               <div className="relative">
@@ -237,9 +265,16 @@ export const AuthModal = () => {
                   type="text"
                   required
                   value={loginForm.identifier}
-                  onChange={(e) => setLoginForm({ ...loginForm, identifier: e.target.value })}
+                  onChange={(e) => {
+                    setLoginForm({ ...loginForm, identifier: e.target.value });
+                    if (loginError) setLoginError(null);
+                  }}
                   placeholder="name@example.com or 017xxxxxxxx"
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:ring-2 focus:ring-brand-500 font-medium"
+                  className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 border focus:ring-2 font-medium ${
+                    loginError?.field === 'identifier'
+                      ? 'border-rose-400 focus:ring-rose-500 bg-rose-50/40'
+                      : 'border-slate-200 focus:ring-brand-500'
+                  }`}
                 />
               </div>
             </div>
@@ -250,6 +285,7 @@ export const AuthModal = () => {
                 <button 
                   type="button"
                   onClick={() => {
+                    setLoginError(null);
                     setPwdForm(prev => ({ ...prev, identifier: loginForm.identifier }));
                     setMode('forgot');
                   }}
@@ -264,9 +300,16 @@ export const AuthModal = () => {
                   type={showPassword ? 'text' : 'password'}
                   required
                   value={loginForm.password}
-                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                  onChange={(e) => {
+                    setLoginForm({ ...loginForm, password: e.target.value });
+                    if (loginError) setLoginError(null);
+                  }}
                   placeholder="Enter your password"
-                  className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:ring-2 focus:ring-brand-500 font-medium"
+                  className={`w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-50 border focus:ring-2 font-medium ${
+                    loginError?.field === 'password'
+                      ? 'border-rose-400 focus:ring-rose-500 bg-rose-50/40'
+                      : 'border-slate-200 focus:ring-brand-500'
+                  }`}
                 />
                 <button
                   type="button"

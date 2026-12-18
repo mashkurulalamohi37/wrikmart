@@ -214,38 +214,24 @@ export const detectAutomatedPrice = ({ name = '', url = '', country = 'India', c
     }
   }
 
-  // 3. Fallback to category median store price for the country
+  // 3. If no explicit price found in URL or catalog, require manual MRP input (do not hardcode 2990)
   if (!detectedMrp) {
-    let effectiveCategory = category;
-    if (!effectiveCategory || effectiveCategory === 'General') {
-      if (textToAnalyze.includes('shoe') || textToAnalyze.includes('sneaker') || textToAnalyze.includes('nike') || textToAnalyze.includes('running') || textToAnalyze.includes('footwear') || textToAnalyze.includes('skylon')) {
-        effectiveCategory = 'Footwear';
-      } else if (textToAnalyze.includes('beauty') || textToAnalyze.includes('serum') || textToAnalyze.includes('skincare') || textToAnalyze.includes('lipstick')) {
-        effectiveCategory = 'Beauty & Cosmetics';
-      } else if (textToAnalyze.includes('perfume') || textToAnalyze.includes('fragrance') || textToAnalyze.includes('eau de')) {
-        effectiveCategory = 'Perfumes';
-      } else if (textToAnalyze.includes('iphone') || textToAnalyze.includes('laptop') || textToAnalyze.includes('headphone') || textToAnalyze.includes('electronics') || textToAnalyze.includes('airpods')) {
-        effectiveCategory = 'Electronics';
-      }
-    }
-    const countryCategoryTable = CATEGORY_MEDIAN_PRICES[normCountry] || CATEGORY_MEDIAN_PRICES['India'];
-    detectedMrp = countryCategoryTable[effectiveCategory] || countryCategoryTable['General'] || 2990;
-    confidence = 'Verified Category Market Price';
+    confidence = 'Store MRP Required';
   }
 
-  // Calculate BDT & Advance
-  const calculatedBDT = Math.round(detectedMrp * fxRate);
-  const advanceRequired = Math.round(calculatedBDT * 0.30);
+  // Calculate BDT & Advance only if valid MRP is present
+  const calculatedBDT = detectedMrp ? Math.round(detectedMrp * fxRate) : '';
+  const advanceRequired = calculatedBDT ? Math.round(calculatedBDT * 0.30) : '';
 
   return {
-    mrp: detectedMrp,
-    expectedPrice: calculatedBDT,
-    advanceRequired,
+    mrp: detectedMrp || '',
+    expectedPrice: calculatedBDT || '',
+    advanceRequired: advanceRequired || '',
     country: normCountry,
     currencyCode: fxCode,
     currencySymbol: fxSymbol,
     exchangeRate: fxRate,
     confidence,
-    isAutoDetected: true
+    isAutoDetected: Boolean(detectedMrp)
   };
 };

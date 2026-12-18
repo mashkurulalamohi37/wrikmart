@@ -342,8 +342,8 @@ export const AdminHubManagement = () => {
                   <label className="block font-bold text-navy-900 mb-1">Capacity (Packages)</label>
                   <input
                     type="number"
-                    min="100"
-                    step="50"
+                    min="1"
+                    step="1"
                     value={formData.capacity}
                     onChange={(e) => setFormData({ ...formData, capacity: e.target.value })}
                     placeholder="2500"
@@ -474,8 +474,8 @@ export const AdminHubManagement = () => {
                 <label className="block font-bold text-navy-900 mb-1">Capacity (Packages)</label>
                 <input
                   type="number"
-                  min="10"
-                  step="50"
+                  min="1"
+                  step="1"
                   value={editFormData.capacity}
                   onChange={(e) => setEditFormData({ ...editFormData, capacity: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-brand-500 focus:bg-white"

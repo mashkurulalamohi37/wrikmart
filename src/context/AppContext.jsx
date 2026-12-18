@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import {
   INITIAL_AGENTS,
   INITIAL_ORDERS,
@@ -16,6 +16,11 @@ import {
   DEFAULT_SOURCING_STORES
 } from '../data/mockData';
 import { DEFAULT_EPS_CONFIG } from '../utils/epsPaymentService';
+import { 
+  saveOrdersToIndexedDB, 
+  loadOrdersFromIndexedDB, 
+  createLightweightOrders 
+} from '../utils/orderStorage';
 
 const AppContext = createContext();
 
@@ -24,6 +29,14 @@ export const safeLocalStorageSet = (key, value) => {
     localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
   } catch (e) {
     console.warn(`[WrikMart Storage Warning] Could not write ${key} to storage:`, e);
+    if (key === 'wrikmart_orders_v2' && Array.isArray(value)) {
+      try {
+        const lightweight = createLightweightOrders(value);
+        localStorage.setItem(key, JSON.stringify(lightweight));
+      } catch (err2) {
+        console.warn(`[WrikMart Storage Warning] Lightweight fallback failed for ${key}:`, err2);
+      }
+    }
   }
 };
 
@@ -54,6 +67,51 @@ export const DEFAULT_CLEARANCE_SETTINGS = {
   guaranteeBadge: '🛡️ 100% Authentic Guarantee',
   allowCustomerOffers: false
 };
+
+export const DEFAULT_SOURCING_COUNTRIES = [
+  {
+    id: 'india',
+    name: 'India',
+    displayName: 'India',
+    flag: '🇮🇳',
+    hubLabel: 'Delhi & Mumbai Hubs',
+    stores: 'Nike, Amazon IN, Flipkart, Zara, Myntra',
+    deliveryTime: '4–7 Days',
+    currencyCode: 'INR',
+    currencySymbol: '₹',
+    rateToBDT: 1.43,
+    domains: ['.in', 'flipkart', 'myntra', 'ajio', 'nykaa'],
+    enabled: true
+  },
+  {
+    id: 'dubai',
+    name: 'Dubai',
+    displayName: 'Dubai (UAE)',
+    flag: '🇦🇪',
+    hubLabel: 'Dubai Central Warehouse',
+    stores: 'Apple Store, Dubai Mall, Noon, Sephora',
+    deliveryTime: '5–8 Days',
+    currencyCode: 'AED',
+    currencySymbol: 'د.إ',
+    rateToBDT: 32.50,
+    domains: ['.ae', 'noon.com', 'namshi', 'dubai'],
+    enabled: true
+  },
+  {
+    id: 'thailand',
+    name: 'Thailand',
+    displayName: 'Thailand',
+    flag: '🇹🇭',
+    hubLabel: 'Bangkok Logistics Hub',
+    stores: 'CentralWorld, Siam Paragon, Shopee TH',
+    deliveryTime: '5–9 Days',
+    currencyCode: 'THB',
+    currencySymbol: '฿',
+    rateToBDT: 3.55,
+    domains: ['.th', 'shopee.co.th', 'lazada.co.th', 'central.co.th'],
+    enabled: true
+  }
+];
 
 export const DEFAULT_FOOTER_SETTINGS = {
   companyName: 'WrikMart',
@@ -256,22 +314,49 @@ export const AppProvider = ({ children }) => {
     }
   } catch (e) {}
 
-  // Data States with automatic migration for fresh schema
+  // Data States with resilient persistence and automatic schema protection
   const [orders, setOrders] = useState(() => {
     try {
       if (!localStorage.getItem('wrikmart_orders_wiped_v2')) {
-        localStorage.removeItem('wrikmart_orders');
-        localStorage.removeItem('wrikmart_orders_v2');
         localStorage.setItem('wrikmart_orders_wiped_v2', '1');
-        return [];
       }
-    } catch (e) {}
-    const saved = localStorage.getItem('wrikmart_orders_v2');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+      const saved = localStorage.getItem('wrikmart_orders_v2') || localStorage.getItem('wrikmart_orders');
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.warn('Failed to parse orders from localStorage:', e);
     }
     return INITIAL_ORDERS;
   });
+
+  // Track whether initial IndexedDB hydration has finished so mount effect never overwrites IDB with []
+  const ordersHydratedRef = useRef(false);
+
+  // Asynchronously hydrate orders from high-capacity IndexedDB backup on mount
+  useEffect(() => {
+    let isMounted = true;
+    loadOrdersFromIndexedDB().then(idbOrders => {
+      if (!isMounted) return;
+      if (Array.isArray(idbOrders) && idbOrders.length > 0) {
+        setOrders(prev => {
+          if (!prev || prev.length === 0) return idbOrders;
+          const existingIds = new Set(prev.map(o => o.id || o.orderNumber));
+          const missing = idbOrders.filter(o => !existingIds.has(o.id || o.orderNumber));
+          if (missing.length > 0) {
+            return [...prev, ...missing];
+          }
+          return prev;
+        });
+      }
+    }).catch(err => {
+      console.warn('[WrikMart DB Warning] Could not hydrate orders from IndexedDB:', err);
+    }).finally(() => {
+      ordersHydratedRef.current = true;
+    });
+    return () => { isMounted = false; };
+  }, []);
 
   const [agents, setAgents] = useState(() => {
     const saved = localStorage.getItem('wrikmart_agents_v2');
@@ -291,7 +376,7 @@ export const AppProvider = ({ children }) => {
       const saved = localStorage.getItem('wrikmart_inventory_v3');
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           // Merge with INITIAL_STOCK_INVENTORY so any updated fields (like videoUrl, defectNote) are automatically populated
           const merged = parsed.map(item => {
             const initialMatch = INITIAL_STOCK_INVENTORY.find(i => i.id === item.id);
@@ -345,8 +430,22 @@ export const AppProvider = ({ children }) => {
   });
 
   const [exchangeRates, setExchangeRates] = useState(() => {
-    const saved = localStorage.getItem('wrikmart_fx_rates');
-    return saved ? JSON.parse(saved) : INITIAL_EXCHANGE_RATES;
+    try {
+      const saved = localStorage.getItem('wrikmart_fx_rates');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // Correct inverted INR rate if it was set to < 1.0 (e.g. 0.8452)
+        if (parsed.INR && (Number(parsed.INR.rateToBDT) < 1.0 || Number(parsed.INR.rateFromBDT) > 1.0)) {
+          parsed.INR.rateToBDT = 1.43;
+          parsed.INR.rateFromBDT = 0.70;
+          try { localStorage.setItem('wrikmart_fx_rates', JSON.stringify(parsed)); } catch (_) {}
+        }
+        return parsed;
+      }
+      return INITIAL_EXCHANGE_RATES;
+    } catch (_) {
+      return INITIAL_EXCHANGE_RATES;
+    }
   });
 
   const [expenses, setExpenses] = useState(() => {
@@ -509,21 +608,25 @@ export const AppProvider = ({ children }) => {
     showToast('Clearance settings reset to default.', 'info');
   };
 
-  // Official EPS Payment Gateway Production Settings (WrikMart Live - Kririk Toy)
+  // Official EPS Payment Gateway Production Settings (WrikMart Live)
   const [epsSettings, setEpsSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('wrikmart_eps_settings');
       if (saved) {
         const parsed = JSON.parse(saved);
-        // If stored settings contain old demo credentials, reset to real Live credentials
-        if (parsed.storeId === '749c011e-3c97-405c-ac90-8e13695f67b4' || 
-            parsed.storeId === '35b518f6-aab7-4af1-b16c-335052e9a55c' ||
-            parsed.environment === 'sandbox') {
-          return DEFAULT_EPS_CONFIG;
+        if (parsed && typeof parsed === 'object') {
+          // Store IDs always come from code so stale saved values can't override them
+          return {
+            ...DEFAULT_EPS_CONFIG,
+            ...parsed,
+            storeId: DEFAULT_EPS_CONFIG.storeId,
+            sandboxStoreId: DEFAULT_EPS_CONFIG.sandboxStoreId,
+          };
         }
-        return { ...DEFAULT_EPS_CONFIG, ...parsed, storeId: '5c6d0f37-2974-4be8-818d-0736593e456e', environment: 'production' };
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('Failed to parse wrikmart_eps_settings:', e);
+    }
     return DEFAULT_EPS_CONFIG;
   });
 
@@ -534,6 +637,162 @@ export const AppProvider = ({ children }) => {
       return updated;
     });
     showToast('EPS Payment Gateway settings saved successfully!', 'success');
+  };
+
+  // Supported Global Sourcing Countries (Home Hero, Pre-Order Wizard, Currency FX)
+  const [sourcingCountries, setSourcingCountries] = useState(() => {
+    try {
+      const saved = localStorage.getItem('wrikmart_sourcing_countries_v1');
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.warn('Failed to parse wrikmart_sourcing_countries_v1:', e);
+    }
+    return DEFAULT_SOURCING_COUNTRIES;
+  });
+
+  useEffect(() => {
+    safeLocalStorageSet('wrikmart_sourcing_countries_v1', sourcingCountries);
+  }, [sourcingCountries]);
+
+  const addSourcingCountry = (countryData) => {
+    const cleanName = (countryData.name || '').trim();
+    if (!cleanName) {
+      showToast('Country name is required', 'warning');
+      return null;
+    }
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const id = slug || `country-${Date.now()}`;
+    const currencyCode = (countryData.currencyCode || 'USD').trim().toUpperCase();
+    const currencySymbol = (countryData.currencySymbol || '$').trim();
+    const rateToBDT = Number(countryData.rateToBDT) > 0 ? Number(countryData.rateToBDT) : 120;
+
+    const newCountry = {
+      id,
+      name: cleanName,
+      displayName: (countryData.displayName || cleanName).trim(),
+      flag: (countryData.flag || '🌐').trim(),
+      hubLabel: (countryData.hubLabel || `${cleanName} Logistics Hub`).trim(),
+      stores: (countryData.stores || 'Official Brand Stores & Marketplaces').trim(),
+      deliveryTime: (countryData.deliveryTime || '5–10 Days').trim(),
+      currencyCode,
+      currencySymbol,
+      rateToBDT,
+      domains: Array.isArray(countryData.domains)
+        ? countryData.domains
+        : String(countryData.domains || '').split(',').map(d => d.trim().toLowerCase()).filter(Boolean),
+      enabled: countryData.enabled !== false
+    };
+
+    setSourcingCountries(prev => {
+      if (prev.some(c => c.id === id || c.name.toLowerCase() === cleanName.toLowerCase())) {
+        showToast(`Country "${cleanName}" already exists`, 'warning');
+        return prev;
+      }
+      return [...prev, newCountry];
+    });
+
+    setExchangeRates(prev => {
+      if (prev[currencyCode]) return prev;
+      return {
+        ...prev,
+        [currencyCode]: {
+          code: currencyCode,
+          symbol: currencySymbol,
+          name: `${cleanName} (${currencyCode})`,
+          country: cleanName,
+          flag: newCountry.flag,
+          rateToBDT,
+          rateFromBDT: Number((1 / rateToBDT).toFixed(4))
+        }
+      };
+    });
+
+    setPreOrderFormSettings(prev => ({
+      ...prev,
+      countries: { ...(prev?.countries || {}), [id]: newCountry.enabled }
+    }));
+
+    showToast(`Added sourcing country "${newCountry.displayName}"!`, 'success');
+    return newCountry;
+  };
+
+  const updateSourcingCountry = (id, updates) => {
+    setSourcingCountries(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const rateToBDT = updates.rateToBDT !== undefined ? Number(updates.rateToBDT) || c.rateToBDT : c.rateToBDT;
+      const currencyCode = updates.currencyCode ? updates.currencyCode.trim().toUpperCase() : c.currencyCode;
+      const currencySymbol = updates.currencySymbol !== undefined ? updates.currencySymbol.trim() : c.currencySymbol;
+      return {
+        ...c,
+        ...updates,
+        currencyCode,
+        currencySymbol,
+        rateToBDT,
+        domains: updates.domains !== undefined
+          ? (Array.isArray(updates.domains)
+              ? updates.domains
+              : String(updates.domains).split(',').map(d => d.trim().toLowerCase()).filter(Boolean))
+          : c.domains
+      };
+    }));
+
+    if (updates.currencyCode && Number(updates.rateToBDT) > 0) {
+      const code = updates.currencyCode.trim().toUpperCase();
+      const rate = Number(updates.rateToBDT);
+      setExchangeRates(prev => ({
+        ...prev,
+        [code]: {
+          ...(prev[code] || {}),
+          code,
+          symbol: updates.currencySymbol || prev[code]?.symbol || '$',
+          name: prev[code]?.name || `${updates.name || code} (${code})`,
+          country: updates.name || prev[code]?.country || code,
+          flag: updates.flag || prev[code]?.flag || '🌐',
+          rateToBDT: rate,
+          rateFromBDT: Number((1 / rate).toFixed(4))
+        }
+      }));
+    }
+
+    showToast('Sourcing country updated!', 'success');
+  };
+
+  const toggleSourcingCountry = (id) => {
+    let nextEnabled = true;
+    let label = id;
+    setSourcingCountries(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      nextEnabled = !c.enabled;
+      label = c.displayName || c.name;
+      return { ...c, enabled: nextEnabled };
+    }));
+    setPreOrderFormSettings(prev => ({
+      ...prev,
+      countries: { ...(prev?.countries || {}), [id]: nextEnabled }
+    }));
+    showToast(`${label} is now ${nextEnabled ? 'Active' : 'Disabled'} on Storefront & Pre-Order.`, 'info');
+  };
+
+  const deleteSourcingCountry = (id) => {
+    setSourcingCountries(prev => prev.filter(c => c.id !== id));
+    setPreOrderFormSettings(prev => {
+      const nextCountries = { ...(prev?.countries || {}) };
+      delete nextCountries[id];
+      return { ...prev, countries: nextCountries };
+    });
+    showToast('Sourcing country removed.', 'info');
+  };
+
+  const resetSourcingCountries = () => {
+    setSourcingCountries(DEFAULT_SOURCING_COUNTRIES);
+    setPreOrderFormSettings(prev => ({
+      ...prev,
+      countries: { india: true, dubai: true, thailand: true }
+    }));
+    showToast('Sourcing countries reset to default (India, Dubai, Thailand).', 'info');
   };
 
   // Supported Global Sourcing Stores (Home Page & Pre-Order)
@@ -550,8 +809,17 @@ export const AppProvider = ({ children }) => {
     return DEFAULT_SOURCING_STORES;
   });
 
-  // Sync to local storage safely protected against quota / private mode exceptions
+  // Sync to local storage & IndexedDB safely protected against quota / private mode exceptions
   useEffect(() => {
+    // Prevent initial empty mount state from wiping IndexedDB before hydration finishes
+    if (!ordersHydratedRef.current && orders.length === 0) return;
+
+    // 1. Persist full orders (with images) to high-capacity IndexedDB
+    saveOrdersToIndexedDB(orders).catch(err => {
+      console.warn('[WrikMart DB Warning] Could not save orders to IndexedDB:', err);
+    });
+
+    // 2. Persist to localStorage with resilient lightweight fallback if quota exceeded
     safeLocalStorageSet('wrikmart_orders_v2', orders);
   }, [orders]);
 
@@ -948,6 +1216,90 @@ export const AppProvider = ({ children }) => {
   const removeCoupon = () => {
     setAppliedCoupon(null);
     showToast('Coupon removed.', 'info');
+  };
+
+  // Admin Coupon CRUD Management
+  const addCoupon = (couponData) => {
+    const cleanCode = String(couponData.code || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode) {
+      showToast('Coupon code is required.', 'warning');
+      return null;
+    }
+    if (coupons.some(c => c.code.toUpperCase() === cleanCode)) {
+      showToast(`Coupon code "${cleanCode}" already exists.`, 'warning');
+      return null;
+    }
+
+    const discountType = couponData.discountType || 'percentage';
+    const discountValue = discountType === 'free_shipping' ? 0 : (Number(couponData.discountValue) || 10);
+    const maxDiscountBDT = discountType === 'percentage'
+      ? (Number(couponData.maxDiscountBDT) || 2000)
+      : discountValue;
+    const minOrderBDT = Number(couponData.minOrderBDT) || 0;
+
+    const newCoupon = {
+      id: `coup-${Date.now()}`,
+      code: cleanCode,
+      title: (couponData.title || (
+        discountType === 'free_shipping'
+          ? 'Free Courier Delivery'
+          : discountType === 'percentage'
+            ? `${discountValue}% Promo Discount`
+            : `Flat ৳${discountValue} Discount`
+      )).trim(),
+      description: (couponData.description || (
+        discountType === 'free_shipping'
+          ? '100% Free Shipping across Bangladesh'
+          : `Save ${discountType === 'percentage' ? `${discountValue}%` : `৳${discountValue}`} on orders${minOrderBDT > 0 ? ` above ৳${minOrderBDT.toLocaleString()}` : ''}`
+      )).trim(),
+      discountType,
+      discountValue,
+      maxDiscountBDT,
+      minOrderBDT,
+      applicableCategory: couponData.applicableCategory || 'All',
+      status: couponData.status || 'Active',
+      expiresAt: couponData.expiresAt || '2026-12-31',
+      usedCount: 0,
+      assignedCustomerName: couponData.assignedCustomerName || null,
+      assignedCustomerPhone: couponData.assignedCustomerPhone || null,
+      isVipReward: !!couponData.isVipReward,
+      isBirthdaySpecial: !!couponData.isBirthdaySpecial
+    };
+
+    setCoupons(prev => [newCoupon, ...prev]);
+    showToast(`Coupon "${cleanCode}" created and active!`, 'success');
+    return newCoupon;
+  };
+
+  const updateCoupon = (id, updates) => {
+    setCoupons(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const discountType = updates.discountType || c.discountType;
+      return {
+        ...c,
+        ...updates,
+        code: updates.code ? String(updates.code).trim().toUpperCase().replace(/\s+/g, '') : c.code,
+        discountType,
+        discountValue: discountType === 'free_shipping' ? 0 : Number(updates.discountValue ?? c.discountValue),
+        maxDiscountBDT: Number(updates.maxDiscountBDT ?? c.maxDiscountBDT ?? 0),
+        minOrderBDT: Number(updates.minOrderBDT ?? c.minOrderBDT ?? 0)
+      };
+    }));
+    showToast('Coupon updated successfully!', 'success');
+  };
+
+  const toggleCouponStatus = (id) => {
+    setCoupons(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const nextStatus = c.status === 'Active' ? 'Inactive' : 'Active';
+      showToast(`Coupon "${c.code}" is now ${nextStatus}.`, 'info');
+      return { ...c, status: nextStatus };
+    }));
+  };
+
+  const deleteCoupon = (id) => {
+    setCoupons(prev => prev.filter(c => c.id !== id));
+    showToast('Coupon deleted.', 'info');
   };
 
   // CHECKOUT STOCK ORDER
@@ -1627,9 +1979,10 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    if (user?.password && password && user.password !== password) {
-      showToast('Incorrect password. Please verify your credentials or reset your password.', 'error');
-      return { success: false, message: 'Invalid password' };
+    if (user?.password && (!password || user.password !== password)) {
+      const msg = 'Incorrect password for this account. Please verify your password or reset it.';
+      showToast(msg, 'error');
+      return { success: false, field: 'password', message: msg };
     }
 
     setCurrentUser(user);
@@ -2392,9 +2745,9 @@ export const AppProvider = ({ children }) => {
     showToast(`HQ Expense #${id} removed`, 'info');
   };
 
-  // Update Exchange Rate
-  const updateExchangeRate = (currencyCode, newRateFromBDT) => {
-    const rateNum = Number(newRateFromBDT);
+  // Update Exchange Rate (1 Foreign Currency = X BDT)
+  const updateExchangeRate = (currencyCode, newRate) => {
+    const rateNum = Number(newRate);
     if (!rateNum || rateNum <= 0 || isNaN(rateNum)) {
       showToast('Exchange rate must be a valid positive number greater than 0', 'error');
       return;
@@ -2402,16 +2755,29 @@ export const AppProvider = ({ children }) => {
     setExchangeRates(prev => {
       const existing = prev[currencyCode];
       if (!existing) return prev;
-      return {
+
+      // In e-commerce, rateToBDT represents: 1 Foreign Unit (INR/AED/THB) = X BDT
+      let rateToBDT = rateNum;
+      let rateFromBDT = Number((1 / rateNum).toFixed(4));
+
+      // Auto-handle inverted input for INR (e.g. if someone entered 0.70 instead of 1.43)
+      if (currencyCode === 'INR' && rateNum < 1.0) {
+        rateFromBDT = rateNum;
+        rateToBDT = Number((1 / rateNum).toFixed(2));
+      }
+
+      const updated = {
         ...prev,
         [currencyCode]: {
           ...existing,
-          rateFromBDT: rateNum,
-          rateToBDT: Number((1 / rateNum).toFixed(4))
+          rateToBDT,
+          rateFromBDT
         }
       };
+      safeLocalStorageSet('wrikmart_fx_rates', updated);
+      return updated;
     });
-    showToast(`Updated BDT to ${currencyCode} conversion rate to ${rateNum}`, 'success');
+    showToast(`Updated ${currencyCode} conversion rate to ৳${rateNum} BDT`, 'success');
   };
 
   // Add Agent with Full 8 KYC Fields
@@ -2661,6 +3027,10 @@ export const AppProvider = ({ children }) => {
     setIsCartOpen,
     coupons,
     setCoupons,
+    addCoupon,
+    updateCoupon,
+    toggleCouponStatus,
+    deleteCoupon,
     appliedCoupon,
     setAppliedCoupon,
     addToCart,
@@ -2691,6 +3061,14 @@ export const AppProvider = ({ children }) => {
     setSelectedDistrict,
     preOrderFormSettings,
     setPreOrderFormSettings,
+    // Global Sourcing Countries (Home Hero & Pre-Order)
+    sourcingCountries,
+    setSourcingCountries,
+    addSourcingCountry,
+    updateSourcingCountry,
+    toggleSourcingCountry,
+    deleteSourcingCountry,
+    resetSourcingCountries,
     // Global Sourcing Stores (Home Page & Pre-Order)
     sourcingStores,
     setSourcingStores,
@@ -2743,7 +3121,7 @@ export const AppProvider = ({ children }) => {
     orders, agents, hubs, inventory, exchangeRates, expenses, hqExpenses,
     balanceTransfers, chatMessages, toast, cart, isCartOpen, coupons, appliedCoupon,
     customers, customerProfile, birthdaySettings, stockSearchQuery, prefilledPreOrder,
-    selectedDistrict, preOrderFormSettings, sourcingStores, footerSettings, epsSettings, currentUser, isAuthModalOpen, authModalMode,
+    selectedDistrict, preOrderFormSettings, sourcingCountries, sourcingStores, footerSettings, epsSettings, currentUser, isAuthModalOpen, authModalMode,
     registeredUsers, clearanceSettings
   ]);
 

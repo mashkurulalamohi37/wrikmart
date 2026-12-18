@@ -23,7 +23,11 @@ import {
   ShoppingBag,
   Percent,
   DollarSign,
-  HeartHandshake
+  HeartHandshake,
+  Plus,
+  Trash2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 export const AdminCustomerManagement = () => {
@@ -35,8 +39,86 @@ export const AdminCustomerManagement = () => {
     birthdaySettings, 
     setBirthdaySettings, 
     coupons = [], 
+    addCoupon,
+    updateCoupon,
+    toggleCouponStatus,
+    deleteCoupon,
     showToast 
   } = useApp();
+
+  // Top Section Tab: 'customers' | 'coupons'
+  const [activeSection, setActiveSection] = useState('customers');
+
+  // Promo Coupon Modal State
+  const [showCouponModal, setShowCouponModal] = useState(false);
+  const [editingCoupon, setEditingCoupon] = useState(null);
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    title: '',
+    description: '',
+    discountType: 'percentage',
+    discountValue: '15',
+    maxDiscountBDT: '2000',
+    minOrderBDT: '1000',
+    expiresAt: '2026-12-31',
+    status: 'Active'
+  });
+
+  const generateRandomCouponCode = (prefix = 'WRIK') => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 5; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+    return `${prefix}${suffix}`;
+  };
+
+  const handleOpenCreateCoupon = () => {
+    setEditingCoupon(null);
+    setCouponForm({
+      code: generateRandomCouponCode('WRIK'),
+      title: '',
+      description: '',
+      discountType: 'percentage',
+      discountValue: '15',
+      maxDiscountBDT: '2000',
+      minOrderBDT: '1000',
+      expiresAt: '2026-12-31',
+      status: 'Active'
+    });
+    setShowCouponModal(true);
+  };
+
+  const handleOpenEditCoupon = (c) => {
+    setEditingCoupon(c);
+    setCouponForm({
+      code: c.code || '',
+      title: c.title || '',
+      description: c.description || '',
+      discountType: c.discountType || 'percentage',
+      discountValue: String(c.discountValue ?? 10),
+      maxDiscountBDT: String(c.maxDiscountBDT ?? 2000),
+      minOrderBDT: String(c.minOrderBDT ?? 0),
+      expiresAt: c.expiresAt || '2026-12-31',
+      status: c.status || 'Active'
+    });
+    setShowCouponModal(true);
+  };
+
+  const handleSaveCoupon = (e) => {
+    e.preventDefault();
+    if (!couponForm.code.trim()) {
+      showToast('Please enter a coupon code.', 'warning');
+      return;
+    }
+    if (editingCoupon) {
+      updateCoupon(editingCoupon.id, couponForm);
+    } else {
+      const created = addCoupon(couponForm);
+      if (!created) return;
+    }
+    setShowCouponModal(false);
+    setEditingCoupon(null);
+    setActiveSection('coupons');
+  };
 
   // Filter & Search states
   const [searchQuery, setSearchQuery] = useState('');
@@ -183,13 +265,20 @@ export const AdminCustomerManagement = () => {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 self-stretch md:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-stretch md:self-auto">
+          <button
+            onClick={handleOpenCreateCoupon}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-brand-600 hover:bg-brand-500 text-white shadow-sm transition-all cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Create Coupon</span>
+          </button>
           <button
             onClick={() => {
               setTempSettings(birthdaySettings);
               setShowSettingsCard(!showSettingsCard);
             }}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all shadow-2xs ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all shadow-2xs cursor-pointer ${
               showSettingsCard 
                 ? 'bg-brand-500 text-white border-brand-600' 
                 : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
@@ -200,6 +289,178 @@ export const AdminCustomerManagement = () => {
           </button>
         </div>
       </div>
+
+      {/* Section Switcher: Customers & Birthdays vs Promo Coupons & Vouchers */}
+      <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200/80 shadow-soft w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveSection('customers')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeSection === 'customers'
+              ? 'bg-navy-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-navy-900'
+          }`}
+        >
+          <Cake className="w-3.5 h-3.5" />
+          <span>Customers & Birthdays ({customers.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('coupons')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeSection === 'coupons'
+              ? 'bg-navy-900 text-white shadow-xs'
+              : 'text-slate-600 hover:text-navy-900'
+          }`}
+        >
+          <Tag className="w-3.5 h-3.5" />
+          <span>Promo Coupons & Vouchers ({coupons.length})</span>
+        </button>
+      </div>
+
+      {/* ======================================================== */}
+      {/* SECTION: PROMO COUPONS & VOUCHERS MANAGER */}
+      {/* ======================================================== */}
+      {activeSection === 'coupons' && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-soft overflow-hidden animate-fade-in">
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-extrabold text-sm text-navy-900 flex items-center gap-2">
+                <Tag className="w-4 h-4 text-brand-500" />
+                <span>Active Storefront & VIP Discount Coupons</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Coupons created here work immediately in the customer Cart Drawer & Checkout.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenCreateCoupon}
+              className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Generate New Coupon</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] border-b border-slate-100">
+                <tr>
+                  <th className="px-5 py-3">Coupon Code</th>
+                  <th className="px-5 py-3">Discount Offer</th>
+                  <th className="px-5 py-3">Min Order / Cap</th>
+                  <th className="px-5 py-3">Expiry & Usage</th>
+                  <th className="px-5 py-3 text-center">Status</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {coupons.length === 0 ? (
+                  <tr>
+                    <td colSpan="6" className="px-5 py-10 text-center text-slate-400">
+                      No coupons created yet. Click <strong>Generate New Coupon</strong> to create your first promo code.
+                    </td>
+                  </tr>
+                ) : (
+                  coupons.map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-black text-navy-900 bg-brand-50 border border-brand-200 px-2.5 py-1 rounded-lg tracking-wider">
+                            {c.code}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(c.code);
+                              showToast(`Copied coupon code "${c.code}"!`, 'success');
+                            }}
+                            className="p-1 rounded-lg text-slate-400 hover:text-brand-600 hover:bg-slate-100 cursor-pointer"
+                            title="Copy code"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {c.assignedCustomerName && (
+                          <span className="text-[10px] text-purple-700 font-bold block mt-1">
+                            🎁 Issued to: {c.assignedCustomerName}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="font-extrabold text-navy-900 block">
+                          {c.discountType === 'free_shipping'
+                            ? '100% Free Shipping'
+                            : c.discountType === 'percentage'
+                              ? `${c.discountValue}% OFF`
+                              : `৳${Number(c.discountValue).toLocaleString()} Flat OFF`}
+                        </span>
+                        <span className="text-[11px] text-slate-500 block truncate max-w-[220px]">{c.title}</span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="font-semibold text-slate-700 block">
+                          Min: ৳{Number(c.minOrderBDT || 0).toLocaleString()}
+                        </span>
+                        {c.discountType === 'percentage' && c.maxDiscountBDT > 0 && (
+                          <span className="text-[10px] text-slate-400 block">
+                            Max cap: ৳{Number(c.maxDiscountBDT).toLocaleString()}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="font-medium text-slate-700 block">Exp: {c.expiresAt || 'No expiry'}</span>
+                        <span className="text-[10px] text-slate-400 block">Used {c.usedCount || 0} times</span>
+                      </td>
+                      <td className="px-5 py-3.5 text-center">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                          c.status === 'Active'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}>
+                          {c.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleCouponStatus(c.id)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            title={c.status === 'Active' ? 'Disable Coupon' : 'Activate Coupon'}
+                          >
+                            {c.status === 'Active' ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditCoupon(c)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                            title="Edit Coupon"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Delete coupon "${c.code}"?`)) {
+                                deleteCoupon(c.id);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                            title="Delete Coupon"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* 2. Top Metric Cards (KPI Ribbon) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -826,6 +1087,162 @@ export const AdminCustomerManagement = () => {
                 <span>Save Birthday</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Promo Coupon Modal */}
+      {showCouponModal && (
+        <div className="fixed inset-0 z-[120] bg-navy-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4 my-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm text-navy-900">
+                    {editingCoupon ? `Edit Coupon: ${editingCoupon.code}` : 'Generate Promo Coupon'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">Immediately redeemable in customer checkout</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCouponModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCoupon} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Coupon Code *</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={couponForm.code}
+                    onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                    placeholder="e.g. VIP2026"
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-black uppercase focus:ring-2 focus:ring-brand-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCouponForm({ ...couponForm, code: generateRandomCouponCode('WRIK') })}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                  >
+                    Auto
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Promo Title (Optional)</label>
+                <input
+                  type="text"
+                  value={couponForm.title}
+                  onChange={(e) => setCouponForm({ ...couponForm, title: e.target.value })}
+                  placeholder="e.g. VIP Monthly Buyer Reward"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Discount Type</label>
+                  <select
+                    value={couponForm.discountType}
+                    onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                  >
+                    <option value="percentage">Percentage (%)</option>
+                    <option value="fixed">Flat Amount (৳)</option>
+                    <option value="free_shipping">Free Shipping</option>
+                  </select>
+                </div>
+
+                {couponForm.discountType !== 'free_shipping' && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Discount Value ({couponForm.discountType === 'percentage' ? '%' : '৳'}) *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={couponForm.discountValue}
+                      onChange={(e) => setCouponForm({ ...couponForm, discountValue: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Min Order (৳ BDT)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={couponForm.minOrderBDT}
+                    onChange={(e) => setCouponForm({ ...couponForm, minOrderBDT: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+                {couponForm.discountType === 'percentage' ? (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Max Discount Cap (৳)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={couponForm.maxDiscountBDT}
+                      onChange={(e) => setCouponForm({ ...couponForm, maxDiscountBDT: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Expiry Date</label>
+                    <input
+                      type="date"
+                      value={couponForm.expiresAt}
+                      onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {couponForm.discountType === 'percentage' && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Expiry Date</label>
+                  <input
+                    type="date"
+                    value={couponForm.expiresAt}
+                    onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold focus:ring-2 focus:ring-brand-500"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowCouponModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-600 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold shadow-sm cursor-pointer"
+                >
+                  {editingCoupon ? 'Save Changes' : 'Create & Activate'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

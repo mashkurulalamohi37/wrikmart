@@ -40,6 +40,7 @@ export const CustomerHome = ({ onStartPreOrder, onBrowseStock, onOpenChat, onOpe
     setAppliedCoupon,
     showToast,
     setPrefilledPreOrder,
+    sourcingCountries = [],
     sourcingStores = [],
     currentRole,
     setAdminNav,
@@ -256,43 +257,25 @@ export const CustomerHome = ({ onStartPreOrder, onBrowseStock, onOpenChat, onOpe
             </div>
           </div>
 
-          {/* Right Highlights: Country Cards (Swipeable Carousel on Mobile) */}
+          {/* Right Highlights: Country Cards (Swipeable Carousel on Mobile, Dynamic from Admin Settings) */}
           <div className="lg:col-span-5 flex sm:grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2.5 sm:gap-3 overflow-x-auto sm:overflow-visible pb-1 sm:pb-0 no-scrollbar scrollbar-none snap-x">
-            {[
-              {
-                country: 'India',
-                code: 'India',
-                hubs: 'Delhi & Mumbai Hubs',
-                stores: 'Nike, Amazon IN, Flipkart, Zara, Myntra',
-                time: '5-7 Days Air Freight'
-              },
-              {
-                country: 'Dubai (UAE)',
-                code: 'Dubai',
-                hubs: 'Dubai Central Warehouse',
-                stores: 'Apple Store, Dubai Mall, Noon, Sephora',
-                time: '4-6 Days Air Express'
-              },
-              {
-                country: 'Thailand',
-                code: 'Thailand',
-                hubs: 'Bangkok Logistics Hub',
-                stores: 'CentralWorld, Siam Paragon, Shopee TH',
-                time: '6-8 Days Air Freight'
-              }
-            ].map((c, i) => (
+            {sourcingCountries.filter(c => c.enabled !== false).map((c) => (
               <div 
-                key={i} 
-                className="min-w-[210px] sm:min-w-0 flex-shrink-0 sm:flex-shrink snap-start p-3 sm:p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 hover:bg-white/15 transition-all"
+                key={c.id || c.name}
+                onClick={() => {
+                  setPrefilledPreOrder({ country: c.name });
+                  if (onStartPreOrder) onStartPreOrder();
+                }}
+                className="min-w-[210px] sm:min-w-0 flex-shrink-0 sm:flex-shrink snap-start p-3 sm:p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 hover:bg-white/15 transition-all cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <CountryFlag country={c.code} className="w-5 h-3.5 shadow-sm rounded-xs flex-shrink-0" />
-                    <h3 className="font-extrabold text-xs sm:text-sm text-white truncate">{c.country}</h3>
+                    <CountryFlag country={c.name} fallbackFlag={c.flag} className="w-5 h-3.5 shadow-sm rounded-xs flex-shrink-0" />
+                    <h3 className="font-extrabold text-xs sm:text-sm text-white truncate">{c.displayName || c.name}</h3>
                   </div>
-                  <span className="text-[9px] font-bold bg-white/20 px-2 py-0.5 rounded-full text-cyan-200 whitespace-nowrap flex-shrink-0">{c.time}</span>
+                  <span className="text-[9px] font-bold bg-white/20 px-2 py-0.5 rounded-full text-cyan-200 whitespace-nowrap flex-shrink-0">{c.deliveryTime || '5–8 Days'}</span>
                 </div>
-                <p className="text-[11px] text-amber-200 mt-1 font-semibold">{c.hubs}</p>
+                <p className="text-[11px] text-amber-200 mt-1 font-semibold">{c.hubLabel}</p>
                 <p className="text-[10px] text-cyan-100/80 mt-0.5 truncate">{c.stores}</p>
               </div>
             ))}

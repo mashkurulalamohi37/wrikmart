@@ -23,21 +23,21 @@ export const DEFAULT_EPS_CONFIG = {
   liveGatewayUrl: 'https://pg.eps.com.bd',
   sandboxGatewayUrl: 'https://pg.eps.com.bd',
 
-  // ── Official Live Production Credentials (Kririk Toy) ──
+  // ── Official Live Production Credentials (WrikMart) ──
   merchantId: '2dcbaad3-46f4-4922-8c0e-3078c50dc1e1',
-  storeId: '5c6d0f37-2974-4be8-818d-0736593e456e',
+  storeId: 'f49c63f4-3c57-495c-ac00-b136093671d4',
   userName: 'krishnabasaksp@gmail.com',
   password: 'KririkToy8@',
   hashKey: 'FMUNISHOY2lWZXDkririktoy',
-  registeredDomain: 'https://kririktoy.com',
+  registeredDomain: 'https://wrikmart.com',
 
   // Fallback alias fields
   sandboxMerchantId: '2dcbaad3-46f4-4922-8c0e-3078c50dc1e1',
-  sandboxStoreId: '5c6d0f37-2974-4be8-818d-0736593e456e',
+  sandboxStoreId: 'f49c63f4-3c57-495c-ac00-b136093671d4',
   sandboxUserName: 'krishnabasaksp@gmail.com',
   sandboxPassword: 'KririkToy8@',
   sandboxHashKey: 'FMUNISHOY2lWZXDkririktoy',
-  sandboxRegisteredDomain: 'https://kririktoy.com',
+  sandboxRegisteredDomain: 'https://wrikmart.com',
 };
 
 /**
@@ -179,19 +179,13 @@ export async function createEpsPaymentSession({
   // Step 2: Compute x-hash on merchantTransactionId using the active hashKey
   const hash = await generateEpsHash(merchantTransactionId, activeHashKey);
 
-  // Resolve callback base domain: prefer registeredDomain from config, otherwise fallback to kririktoy.com
-  const configuredDomain = isSandbox
-    ? (config.sandboxRegisteredDomain || config.registeredDomain || '')
-    : (config.registeredDomain || 'https://kririktoy.com');
+  // Resolve callback base domain:
+  // MUST preserve current browser protocol and origin (http vs https) so localStorage and sessionStorage are never lost!
+  const activeOrigin = (typeof window !== 'undefined' && window.location.origin && !window.location.origin.includes('null'))
+    ? window.location.origin
+    : (config.registeredDomain || 'https://wrikmart.com');
 
-  let returnBase = (configuredDomain || '').trim();
-  if (!returnBase) {
-    returnBase = 'https://kririktoy.com';
-  }
-  // Ensure http/https protocol prefix
-  if (!returnBase.startsWith('http://') && !returnBase.startsWith('https://')) {
-    returnBase = `https://${returnBase}`;
-  }
+  let returnBase = activeOrigin;
   // Strip trailing slashes
   returnBase = returnBase.replace(/\/+$/, '');
 

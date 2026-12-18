@@ -200,6 +200,7 @@ export const PreOrderWizard = ({ onComplete, onCancel }) => {
     setPrefilledPreOrder, 
     showToast, 
     preOrderFormSettings,
+    sourcingCountries = [],
     exchangeRates,
     epsSettings
   } = useApp();
@@ -212,6 +213,16 @@ export const PreOrderWizard = ({ onComplete, onCancel }) => {
 
   // Helper to get currency details & exchange rate for active sourcing country
   const getCurrencyDetails = (countryName) => {
+    const matched = sourcingCountries.find(
+      c => c.name.toLowerCase() === String(countryName || '').toLowerCase() ||
+           (c.displayName && c.displayName.toLowerCase() === String(countryName || '').toLowerCase())
+    );
+    if (matched) {
+      const code = matched.currencyCode || 'USD';
+      const rate = exchangeRates?.[code]?.rateToBDT || Number(matched.rateToBDT) || 120;
+      const symbol = matched.currencySymbol || exchangeRates?.[code]?.symbol || code;
+      return { code, symbol, rate, label: `${matched.displayName || matched.name} (${code})` };
+    }
     if (countryName === 'India') {
       const rate = exchangeRates?.INR?.rateToBDT || 1.43;
       return { code: 'INR', symbol: '₹', rate, label: 'Indian Rupee (INR)' };
@@ -304,21 +315,21 @@ export const PreOrderWizard = ({ onComplete, onCancel }) => {
     }
   }, [prefilledPreOrder, setPrefilledPreOrder, exchangeRates]);
 
-  const allCountriesList = [
-    { name: 'India', key: 'india', subtitle: 'Amazon, Flipkart, Nike, Zara' },
-    { name: 'Dubai', key: 'dubai', subtitle: 'Dubai Mall, Apple, Noon, Sephora' },
-    { name: 'Thailand', key: 'thailand', subtitle: 'Shopee TH, CentralWorld, Siam' }
-  ];
-
-  const availableCountries = allCountriesList.filter(c => 
-    preOrderFormSettings?.countries ? preOrderFormSettings.countries[c.key] !== false : true
-  );
+  const availableCountries = sourcingCountries
+    .filter(c => c.enabled !== false)
+    .map(c => ({
+      id: c.id,
+      name: c.name,
+      displayName: c.displayName || c.name,
+      flag: c.flag,
+      subtitle: c.stores || c.hubLabel || 'Official Global Stores'
+    }));
 
   useEffect(() => {
     if (availableCountries.length > 0 && !availableCountries.some(c => c.name === country)) {
       setCountry(availableCountries[0].name);
     }
-  }, [preOrderFormSettings, country]);
+  }, [sourcingCountries, preOrderFormSettings, country]);
 
   // Items in Order Cart (starts empty for clean user pre-orders)
   const [items, setItems] = useState([]);
@@ -748,22 +759,22 @@ export const PreOrderWizard = ({ onComplete, onCancel }) => {
               <div className="space-y-6">
                 <div>
                   <label className="block text-sm font-bold text-navy-900 mb-2">1. Select Sourcing Country *</label>
-                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
                     {availableCountries.map((c) => (
                       <button
-                        key={c.name}
+                        key={c.id || c.name}
                         type="button"
                         onClick={() => setCountry(c.name)}
-                        className={`p-2.5 sm:p-4 rounded-xl sm:rounded-2xl border text-center sm:text-left transition-all ${
+                        className={`p-2.5 sm:p-4 rounded-xl sm:rounded-2xl border text-center sm:text-left transition-all cursor-pointer ${
                           country === c.name 
                             ? 'border-brand-500 bg-brand-50/70 text-navy-900 shadow-sm ring-2 ring-brand-500/20' 
                             : 'border-slate-200 hover:border-slate-300 text-slate-700 bg-slate-50/50'
                         }`}
                       >
                         <div className="flex justify-center sm:justify-start mb-1.5 sm:mb-2">
-                          <CountryFlag country={c.name} className="w-8 h-5 sm:w-10 sm:h-7 rounded shadow-xs" />
+                          <CountryFlag country={c.name} fallbackFlag={c.flag} className="w-8 h-5 sm:w-10 sm:h-7 rounded shadow-xs" />
                         </div>
-                        <span className="font-extrabold text-xs sm:text-sm block text-navy-900 truncate">{c.name}</span>
+                        <span className="font-extrabold text-xs sm:text-sm block text-navy-900 truncate">{c.displayName || c.name}</span>
                         <span className="text-[9px] sm:text-[11px] text-slate-500 block leading-tight mt-0.5 truncate">{c.subtitle}</span>
                       </button>
                     ))}

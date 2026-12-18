@@ -30,7 +30,10 @@ import {
   Layers,
   Activity,
   SlidersHorizontal,
-  ChevronDown
+  ChevronDown,
+  Gift,
+  Copy,
+  X
 } from 'lucide-react';
 import { CountryFlag } from '../common/CountryFlag';
 
@@ -44,6 +47,7 @@ export const AdminReportsAnalytics = () => {
     hqExpenses = [], 
     balanceTransfers = [], 
     exchangeRates = {},
+    addCoupon,
     showToast 
   } = useApp();
 
@@ -52,6 +56,53 @@ export const AdminReportsAnalytics = () => {
 
   // Time Period Filter: 'today' | 'week' | 'month' | 'all'
   const [period, setPeriod] = useState('month');
+
+  // Customer Analytics Date Range & Sort Filter + Reward Coupon Modal
+  const [customerDatePreset, setCustomerDatePreset] = useState('all'); // 'all' | 'month' | 'year' | 'custom'
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [customerSortBy, setCustomerSortBy] = useState('ordersCount'); // 'ordersCount' | 'totalSpent'
+  const [rewardCustomer, setRewardCustomer] = useState(null);
+  const [rewardForm, setRewardForm] = useState({
+    code: '',
+    discountType: 'percentage',
+    discountValue: '15',
+    maxDiscountBDT: '2000',
+    minOrderBDT: '1000',
+    expiresAt: '2026-12-31'
+  });
+  const [issuedRewardCoupon, setIssuedRewardCoupon] = useState(null);
+
+  const openIssueCouponModal = (cust) => {
+    const cleanFirst = (cust.name || 'VIP').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || 'VIP';
+    const rand = Math.floor(100 + Math.random() * 900);
+    setRewardCustomer(cust);
+    setIssuedRewardCoupon(null);
+    setRewardForm({
+      code: `VIP${cleanFirst}${rand}`,
+      discountType: 'percentage',
+      discountValue: '15',
+      maxDiscountBDT: '2000',
+      minOrderBDT: '1000',
+      expiresAt: '2026-12-31'
+    });
+  };
+
+  const handleIssueRewardCoupon = (e) => {
+    e.preventDefault();
+    if (!rewardCustomer || !addCoupon) return;
+    const created = addCoupon({
+      ...rewardForm,
+      title: `VIP Reward for ${rewardCustomer.name}`,
+      description: `Exclusive loyalty discount for ${rewardCustomer.name} (${rewardCustomer.ordersCount} orders)`,
+      assignedCustomerName: rewardCustomer.name,
+      assignedCustomerPhone: rewardCustomer.phone,
+      isVipReward: true
+    });
+    if (created) {
+      setIssuedRewardCoupon(created);
+    }
+  };
 
   // Search States for Tables
   const [searchSales, setSearchSales] = useState('');
@@ -134,10 +185,39 @@ export const AdminReportsAnalytics = () => {
   const lowStockItems = stockItems.filter(i => (i.currentStock || 0) > 0 && (i.currentStock || 0) <= (i.reorderLevel || 5));
   const outOfStockItems = stockItems.filter(i => (i.currentStock || 0) === 0);
 
-  // Customer Analytics
+  // Customer Analytics (filtered by selected date range & ranked by order volume or spend)
+  const filteredCustomerOrders = useMemo(() => {
+    const now = new Date();
+    return orders.filter(o => {
+      if (customerDatePreset === 'all') return true;
+      const parsedDate = o.createdAt ? new Date(o.createdAt) : null;
+      if (!parsedDate || isNaN(parsedDate.getTime())) return true;
+
+      if (customerDatePreset === 'month') {
+        return parsedDate.getMonth() === now.getMonth() && parsedDate.getFullYear() === now.getFullYear();
+      }
+      if (customerDatePreset === 'year') {
+        return parsedDate.getFullYear() === now.getFullYear();
+      }
+      if (customerDatePreset === 'custom') {
+        if (customStartDate) {
+          const start = new Date(customStartDate);
+          start.setHours(0, 0, 0, 0);
+          if (parsedDate < start) return false;
+        }
+        if (customEndDate) {
+          const end = new Date(customEndDate);
+          end.setHours(23, 59, 59, 999);
+          if (parsedDate > end) return false;
+        }
+      }
+      return true;
+    });
+  }, [orders, customerDatePreset, customStartDate, customEndDate]);
+
   const customersList = useMemo(() => {
     const map = new Map();
-    orders.forEach(o => {
+    filteredCustomerOrders.forEach(o => {
       const custId = o.customer?.phone || o.customer?.name || 'Unknown';
       if (!map.has(custId)) {
         map.set(custId, {
@@ -156,8 +236,12 @@ export const AdminReportsAnalytics = () => {
       c.totalSpent += (o.financials?.estimatedTotal || 0);
       c.dueAmount += (o.financials?.dueAmount || 0);
     });
-    return Array.from(map.values()).sort((a, b) => b.totalSpent - a.totalSpent);
-  }, [orders]);
+    return Array.from(map.values()).sort((a, b) =>
+      customerSortBy === 'ordersCount'
+        ? (b.ordersCount - a.ordersCount) || (b.totalSpent - a.totalSpent)
+        : (b.totalSpent - a.totalSpent) || (b.ordersCount - a.ordersCount)
+    );
+  }, [filteredCustomerOrders, customerSortBy]);
 
   const repeatCustomers = customersList.filter(c => c.ordersCount > 1 || c.isReturning);
   const repeatCustomerRate = customersList.length > 0 ? Math.round((repeatCustomers.length / customersList.length) * 100) : 0;
@@ -1228,25 +1312,82 @@ export const AdminReportsAnalytics = () => {
             </div>
           </div>
 
-          {/* Top Customers Leaderboard with Live Search */}
+          {/* Top Customers Leaderboard with Date Range Filter & Live Search */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-soft overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-600">
-                  VIP Customer Leaderboard & Purchase Frequency
-                </h3>
-                <p className="text-[11px] text-slate-400">Buyers ranked by total order volume and spend</p>
+            <div className="p-4 border-b border-slate-100 space-y-3">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-slate-600">
+                    VIP Customer Leaderboard & Purchase Frequency
+                  </h3>
+                  <p className="text-[11px] text-slate-400">Filter by month, year, or custom date range and reward top buyers with discount coupons</p>
+                </div>
+
+                <div className="relative w-full sm:w-64 print:hidden no-print">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search customer name or phone..."
+                    value={searchCustomer}
+                    onChange={(e) => setSearchCustomer(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium"
+                  />
+                </div>
               </div>
 
-              <div className="relative w-full sm:w-64 print:hidden no-print">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search customer name or phone..."
-                  value={searchCustomer}
-                  onChange={(e) => setSearchCustomer(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium"
-                />
+              {/* Date Range & Sort Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 print:hidden no-print">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'all', label: 'All Time' },
+                    { id: 'month', label: 'This Month' },
+                    { id: 'year', label: 'This Year' },
+                    { id: 'custom', label: 'Custom Range' }
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCustomerDatePreset(opt.id)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        customerDatePreset === opt.id
+                          ? 'bg-navy-900 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+
+                  {customerDatePreset === 'custom' && (
+                    <div className="flex items-center gap-1.5 ml-1">
+                      <input
+                        type="date"
+                        value={customStartDate}
+                        onChange={(e) => setCustomStartDate(e.target.value)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-navy-900"
+                      />
+                      <span className="text-[11px] text-slate-400 font-bold">to</span>
+                      <input
+                        type="date"
+                        value={customEndDate}
+                        onChange={(e) => setCustomEndDate(e.target.value)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-navy-900"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="text-slate-400 font-bold">Rank by:</span>
+                  <select
+                    value={customerSortBy}
+                    onChange={(e) => setCustomerSortBy(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 font-bold text-navy-900"
+                  >
+                    <option value="ordersCount">Highest Order Volume</option>
+                    <option value="totalSpent">Highest Spend (BDT)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -1260,6 +1401,7 @@ export const AdminReportsAnalytics = () => {
                     <th className="px-5 py-3 text-center">Orders Placed</th>
                     <th className="px-5 py-3 text-right">Total Spent (BDT)</th>
                     <th className="px-5 py-3 text-center">Status</th>
+                    <th className="px-5 py-3 text-right print:hidden no-print">Reward</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1267,26 +1409,186 @@ export const AdminReportsAnalytics = () => {
                     const q = searchCustomer.toLowerCase().trim();
                     if (!q) return true;
                     return c.name?.toLowerCase().includes(q) || c.phone?.toLowerCase().includes(q);
-                  }).map((cust, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50">
-                      <td className="px-5 py-3 font-bold text-navy-900">{cust.name}</td>
-                      <td className="px-5 py-3 font-mono text-slate-600">{cust.phone}</td>
-                      <td className="px-5 py-3 font-medium text-slate-600">{cust.district}</td>
-                      <td className="px-5 py-3 text-center font-bold">{cust.ordersCount} Orders</td>
-                      <td className="px-5 py-3 text-right font-bold text-brand-700">৳{cust.totalSpent.toLocaleString()}</td>
-                      <td className="px-5 py-3 text-center">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          cust.ordersCount > 1 ? 'bg-purple-100 text-purple-700' : 'bg-slate-100 text-slate-600'
-                        }`}>
-                          {cust.ordersCount > 1 ? 'VIP Regular' : 'Standard'}
-                        </span>
+                  }).length === 0 ? (
+                    <tr>
+                      <td colSpan="7" className="px-5 py-8 text-center text-slate-400">
+                        No customer orders found for the selected date range.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    customersList.filter(c => {
+                      const q = searchCustomer.toLowerCase().trim();
+                      if (!q) return true;
+                      return c.name?.toLowerCase().includes(q) || c.phone?.toLowerCase().includes(q);
+                    }).map((cust, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="px-5 py-3 font-bold text-navy-900">
+                          {idx === 0 && <span className="mr-1">🏆</span>}
+                          {cust.name}
+                        </td>
+                        <td className="px-5 py-3 font-mono text-slate-600">{cust.phone}</td>
+                        <td className="px-5 py-3 font-medium text-slate-600">{cust.district}</td>
+                        <td className="px-5 py-3 text-center font-bold">{cust.ordersCount} Orders</td>
+                        <td className="px-5 py-3 text-right font-bold text-brand-700">৳{cust.totalSpent.toLocaleString()}</td>
+                        <td className="px-5 py-3 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            cust.ordersCount > 1 ? 'bg-purple-100 text-purple-700' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {cust.ordersCount > 1 ? 'VIP Regular' : 'Standard'}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 text-right print:hidden no-print">
+                          <button
+                            type="button"
+                            onClick={() => openIssueCouponModal(cust)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 text-[11px] font-bold transition-colors cursor-pointer"
+                          >
+                            <Gift className="w-3.5 h-3.5" />
+                            <span>Issue Coupon</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
+
+          {/* Issue VIP Reward Coupon Modal */}
+          {rewardCustomer && (
+            <div className="fixed inset-0 z-[120] bg-navy-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto print:hidden no-print">
+              <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4 my-auto">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="font-extrabold text-sm text-navy-900">Reward Top Customer</h3>
+                      <p className="text-[11px] text-slate-500">
+                        {rewardCustomer.name} • {rewardCustomer.ordersCount} Orders (৳{rewardCustomer.totalSpent.toLocaleString()})
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRewardCustomer(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {issuedRewardCoupon ? (
+                  <div className="space-y-4 text-xs">
+                    <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-1.5">
+                      <span className="text-[10px] font-black uppercase text-emerald-700 block">Coupon Activated!</span>
+                      <p className="text-xl font-mono font-black text-navy-900 tracking-widest">{issuedRewardCoupon.code}</p>
+                      <p className="text-[11px] text-emerald-800">{issuedRewardCoupon.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = `Hi ${rewardCustomer.name}! Thank you for being one of WrikMart's top customers (${rewardCustomer.ordersCount} orders). Enjoy an exclusive reward coupon: ${issuedRewardCoupon.code} (${issuedRewardCoupon.description}). Apply it at checkout!`;
+                        navigator.clipboard?.writeText(msg);
+                        showToast('Reward message & coupon code copied to clipboard!', 'success');
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4" />
+                      <span>Copy WhatsApp / SMS Reward Message</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRewardCustomer(null)}
+                      className="w-full py-2 rounded-xl bg-slate-100 text-slate-600 font-bold cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleIssueRewardCoupon} className="space-y-3.5 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Coupon Code *</label>
+                      <input
+                        type="text"
+                        required
+                        value={rewardForm.code}
+                        onChange={(e) => setRewardForm({ ...rewardForm, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-black uppercase"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Discount Type</label>
+                        <select
+                          value={rewardForm.discountType}
+                          onChange={(e) => setRewardForm({ ...rewardForm, discountType: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold"
+                        >
+                          <option value="percentage">Percentage (%)</option>
+                          <option value="fixed">Flat Amount (৳)</option>
+                          <option value="free_shipping">Free Shipping</option>
+                        </select>
+                      </div>
+                      {rewardForm.discountType !== 'free_shipping' && (
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Value ({rewardForm.discountType === 'percentage' ? '%' : '৳'}) *
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={rewardForm.discountValue}
+                            onChange={(e) => setRewardForm({ ...rewardForm, discountValue: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Min Order (৳)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={rewardForm.minOrderBDT}
+                          onChange={(e) => setRewardForm({ ...rewardForm, minOrderBDT: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Expiry Date</label>
+                        <input
+                          type="date"
+                          value={rewardForm.expiresAt}
+                          onChange={(e) => setRewardForm({ ...rewardForm, expiresAt: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-bold"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setRewardCustomer(null)}
+                        className="px-4 py-2 rounded-xl bg-slate-100 text-slate-600 font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-bold shadow-sm cursor-pointer"
+                      >
+                        Generate & Activate
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
